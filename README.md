@@ -1,40 +1,10 @@
-# 🖥️ Mini OS Kernel Simulator (C++17)
+# OS Simulator (C++17)
 
 A fully functional **Mini Operating System Kernel Simulator** built using **C++ (OOP + OS concepts)**.  
 This project demonstrates **process scheduling, memory management, and a hierarchical file system**, all accessible through a custom shell interface.
 
 ---
 
-## 🚀 Features
-
-### 🔹 **1. Process Management (PCB Simulation)**
-
-Each process contains:
-
-- PID
-- Name
-- Arrival Time
-- Burst Time
-- Remaining Time
-- Priority
-- Start / Completion Time
-- Waiting & Turnaround Time
-
-### 🔹 **2. CPU Scheduling Algorithms**
-
-Implemented using **polymorphism**:
-
-- **FCFS** (First Come First Serve)
-- **SJF** (Shortest Job First, Non-Preemptive)
-- **Priority Scheduling (Non-Preemptive)**
-- **Round Robin (Preemptive)**
-
-📌 Outputs:
-
-# 🖥️ Mini OS Kernel Simulator (C++17)
-
-A fully functional **Mini Operating System Kernel Simulator** built using **C++ (OOP + OS concepts)**.
-This project demonstrates **process scheduling, memory management, and a hierarchical file system**, all accessible through a custom shell interface.
 
 ## Features
 
@@ -106,4 +76,3 @@ Write-Output "sample`nexit`n" | .\minios.exe
 - If you use Visual Studio, open a "Developer Command Prompt for VS" so `msbuild` and the toolchain are on PATH. The helper script will attempt `msbuild` only if a `.sln` or `.vcxproj` is present.
 - The repository is cross-platform; the included code comments contain the canonical Linux build command (`g++ -std=c++17 minios.cpp -o minios`).
 
-If you'd like, I can add an MSVC project file or a small Makefile to make building even easier on Windows.

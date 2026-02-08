@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MiniOS GUI</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 16px; }
+      textarea { width: 100%; height: 320px; }
+      input, button { margin: 4px 0; }
+    </style>
+  </head>
+  <body>
+    <h2>Mini OS Kernel Simulator — GUI</h2>
+    <div>
+      <button id="start">Start Simulator</button>
+      <button id="stop">Stop Simulator</button>
+    </div>
+
+    <h3>Run Scheduler (structured)</h3>
+    <div>
+      <label for="alg">Algorithm:</label>
+      <select id="alg">
+        <option value="fcfs">FCFS</option>
+        <option value="sjf">SJF</option>
+        <option value="priority">Priority</option>
+        <option value="rr">Round Robin (RR)</option>
+      </select>
+      <label for="quantum">Quantum:</label>
+      <input id="quantum" type="number" min="1" value="2" style="width:60px" disabled />
+      <label for="cs">CS (context switch):</label>
+      <input id="cs" type="number" min="0" value="1" style="width:60px" />
+      <button id="run">Run Scheduler</button>
+    </div>
+
+    <h3>Send raw command</h3>
+    <div>
+      <input id="cmdin" style="width:80%" placeholder="e.g. sample or addproc A 0 4 1" />
+      <button id="send">Send</button>
+    </div>
+
+    <h3>Output / JSON Result</h3>
+    <textarea id="out" readonly></textarea>
+
+    <h3>Gantt Chart</h3>
+    <div id="ganttContainer">
+      <svg id="gantt" width="900" height="160"></svg>
+      <div id="legend"></div>
+    </div>
+
+    <script>
+      async function api(path, method='GET', body=null) {
+        const res = await fetch(path, {method, headers: {'Content-Type':'application/json'}, body: body?JSON.stringify(body):null});
+        return res.json();
+      }
+
+      document.getElementById('start').onclick = async () => {
+        const r = await api('/start','POST');
+        appendOut(JSON.stringify(r,null,2));
+      };
+      document.getElementById('stop').onclick = async () => {
+        const r = await api('/stop','POST');
+        appendOut(JSON.stringify(r,null,2));
+      };
+      document.getElementById('send').onclick = async () => {
+        const cmd = document.getElementById('cmdin').value;
+        const r = await api('/cmd','POST',{cmd});
+        if (r.ok) appendOut(r.output);
+        else appendOut('ERROR: ' + (r.error||'unknown'));
+      };
+
+      // scheduler form
+      const algEl = document.getElementById('alg');
+      const qEl = document.getElementById('quantum');
+      algEl.onchange = () => { qEl.disabled = (algEl.value !== 'rr'); };
+
+      document.getElementById('run').onclick = async () => {
+        const alg = algEl.value;
+        const payload = { alg };
+        if (alg === 'rr') payload.quantum = parseInt(qEl.value) || 1;
+        const cs = parseInt(document.getElementById('cs').value);
+        if (!Number.isNaN(cs)) payload.cs = cs;
+        appendOut('Running scheduler: ' + JSON.stringify(payload));
+        const res = await api('/api/runsched','POST', payload);
+        if (!res.ok) { appendOut('ERROR: ' + JSON.stringify(res)); return; }
+        appendOut(JSON.stringify(res.result, null, 2));
+        renderGantt(res.result.gantt, res.result.processes);
+      };
+
+      function renderGantt(gantt, processes) {
+        const svg = document.getElementById('gantt');
+        while (svg.firstChild) svg.removeChild(svg.firstChild);
+        const legend = document.getElementById('legend');
+        legend.innerHTML = '';
+        if (!gantt || gantt.length === 0) return;
+
+        // Build process lane order (preserve processes array order)
+        const lanes = [];
+        const laneByPid = {};
+        processes.forEach((p, idx) => {
+          lanes.push({ pid: p.pid, name: p.name });
+          laneByPid[p.pid] = lanes.length - 1;
+        });
+        // Add special lanes for CS and IDLE if present in gantt
+        let hasIdle = gantt.some(s => s.pid === 0);
+        let hasCS = gantt.some(s => s.pid === -1);
+        if (hasCS) { lanes.unshift({ pid: -1, name: 'CS' }); lanes.forEach((l,i)=>{laneByPid[l.pid]=i}); }
+        if (hasIdle) { lanes.push({ pid: 0, name: 'IDLE' }); laneByPid[0]=lanes.length-1; }
+
+        const total = gantt.reduce((s, seg) => s + seg.dur, 0);
+        const containerWidth = svg.clientWidth || 900;
+        const containerHeight = svg.clientHeight || Math.max(120, lanes.length * 50);
+        svg.setAttribute('width', containerWidth);
+        svg.setAttribute('height', containerHeight);
+
+        const leftPad = 80;
+        const rightPad = 20;
+        const usableW = Math.max(200, containerWidth - leftPad - rightPad);
+        const scale = (total > 0) ? usableW / total : 1;
+
+        const laneHeight = 28;
+        const laneGap = 14;
+        const laneTop = 20;
+
+        // color palette per process lanes
+        const colors = ['#4CAF50','#2196F3','#FF9800','#9C27B0','#FF5722','#3F51B5','#00BCD4','#8BC34A','#607D8B'];
+        const pidColors = {};
+        let colorIdx = 0;
+        lanes.forEach(l => {
+          if (l.pid > 0) pidColors[l.pid] = colors[colorIdx++ % colors.length];
+        });
+
+        // draw lane backgrounds and labels
+        lanes.forEach((lane, i) => {
+          const y = laneTop + i * (laneHeight + laneGap);
+          const rect = document.createElementNS('http://www.w3.org/2000/svg','rect');
+          rect.setAttribute('x', 0);
+          rect.setAttribute('y', y - 6);
+          rect.setAttribute('width', containerWidth);
+          rect.setAttribute('height', laneHeight + 12);
+          rect.setAttribute('fill', i % 2 === 0 ? '#fafafa' : '#fff');
+          rect.setAttribute('stroke', 'none');
+          svg.appendChild(rect);
+
+          const lbl = document.createElementNS('http://www.w3.org/2000/svg','text');
+          lbl.setAttribute('x', 8);
+          lbl.setAttribute('y', y + laneHeight/2 + 5);
+          lbl.setAttribute('fill', '#222');
+          lbl.setAttribute('font-size', '13');
+          lbl.textContent = lane.pid > 0 ? `P${lane.pid} ${lane.name}` : lane.name;
+          svg.appendChild(lbl);
+        });
+
+        // draw time grid and ticks
+        let timeX = leftPad;
+        let time = 0;
+        const tickStep = Math.max(1, Math.ceil(total / 10));
+        // Build cumulative segments to map time->x
+        let cum = 0;
+        for (let seg of gantt) {
+          const segX = leftPad + Math.round(cum * scale);
+          const segW = Math.max(1, Math.round(seg.dur * scale));
+          // draw segment into its lane
+          const laneIdx = laneByPid.hasOwnProperty(seg.pid) ? laneByPid[seg.pid] : null;
+          if (laneIdx !== null) {
+            const y = laneTop + laneIdx * (laneHeight + laneGap);
+            const segRect = document.createElementNS('http://www.w3.org/2000/svg','rect');
+            segRect.setAttribute('x', segX);
+            segRect.setAttribute('y', y);
+            segRect.setAttribute('width', segW);
+            segRect.setAttribute('height', laneHeight);
+            let fill = '#ddd';
+            if (seg.pid > 0) fill = pidColors[seg.pid] || '#777';
+            else if (seg.pid === -1) fill = '#999';
+            else if (seg.pid === 0) fill = '#eee';
+            segRect.setAttribute('fill', fill);
+            segRect.setAttribute('stroke', '#333');
+            segRect.setAttribute('stroke-width', '0.5');
+            // tooltip
+            const title = document.createElementNS('http://www.w3.org/2000/svg','title');
+            title.textContent = `pid=${seg.pid} dur=${seg.dur}`;
+            segRect.appendChild(title);
+            svg.appendChild(segRect);
+
+            // label if wide enough
+            if (segW > 28) {
+              const txt = document.createElementNS('http://www.w3.org/2000/svg','text');
+              txt.setAttribute('x', segX + 4);
+              txt.setAttribute('y', y + laneHeight/2 + 5);
+              txt.setAttribute('fill', '#fff');
+              txt.setAttribute('font-size', '12');
+              txt.textContent = seg.pid > 0 ? `P${seg.pid}` : (seg.pid===0? 'IDLE':'CS');
+              svg.appendChild(txt);
+            }
+          }
+          cum += seg.dur;
+        }
+
+        // timeline ticks (every tickStep units)
+        for (let t = 0, x = leftPad; t <= total; t += tickStep) {
+          const tx = leftPad + Math.round(t * scale);
+          const line = document.createElementNS('http://www.w3.org/2000/svg','line');
+          line.setAttribute('x1', tx);
+          line.setAttribute('y1', laneTop - 8);
+          line.setAttribute('x2', tx);
+          line.setAttribute('y2', laneTop + lanes.length * (laneHeight + laneGap));
+          line.setAttribute('stroke', '#ddd');
+          line.setAttribute('stroke-width', '1');
+          svg.appendChild(line);
+
+          const ttxt = document.createElementNS('http://www.w3.org/2000/svg','text');
+          ttxt.setAttribute('x', tx - 6);
+          ttxt.setAttribute('y', laneTop + lanes.length * (laneHeight + laneGap) + 14);
+          ttxt.setAttribute('fill', '#000');
+          ttxt.setAttribute('font-size', '11');
+          ttxt.textContent = t;
+          svg.appendChild(ttxt);
+        }
+
+        // final time label
+        const finalX = leftPad + Math.round(total * scale);
+        const finalTxt = document.createElementNS('http://www.w3.org/2000/svg','text');
+        finalTxt.setAttribute('x', finalX - 8);
+        finalTxt.setAttribute('y', laneTop + lanes.length * (laneHeight + laneGap) + 14);
+        finalTxt.setAttribute('fill', '#000');
+        finalTxt.setAttribute('font-size', '11');
+        finalTxt.textContent = total;
+        svg.appendChild(finalTxt);
+
+        // legend
+        lanes.forEach((lane, i) => {
+          if (lane.pid > 0) {
+            const div = document.createElement('div');
+            div.style.display = 'inline-block';
+            div.style.marginRight = '12px';
+            div.innerHTML = `<span style="display:inline-block;width:12px;height:12px;background:${pidColors[lane.pid]};margin-right:6px;border:1px solid #333"></span>P${lane.pid} ${lane.name}`;
+            legend.appendChild(div);
+          } else {
+            const div = document.createElement('div');
+            div.style.display = 'inline-block';
+            div.style.marginRight = '12px';
+            div.innerHTML = `<span style="display:inline-block;width:12px;height:12px;background:${lane.pid===0? '#eee' : '#999'};margin-right:6px;border:1px solid #333"></span>${lane.name}`;
+            legend.appendChild(div);
+          }
+        });
+      }
+
+      function appendOut(s) {
+        const ta = document.getElementById('out');
+        ta.value += s + "\n";
+        ta.scrollTop = ta.scrollHeight;
+      }
+    </script>
+  </body>
+</html>

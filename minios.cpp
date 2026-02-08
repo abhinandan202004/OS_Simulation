@@ -871,7 +871,7 @@ class MiniOSKernelSimulator
 public:
     MiniOSKernelSimulator() : memmgr(1000)
     { // default memory 1000 units
-        // create default scheduler objects (we will instantiate when needed)
+      // create default scheduler objects (we will instantiate when needed)
     }
 
     void run_shell()
@@ -1049,15 +1049,35 @@ private:
     {
         if (toks.size() < 2)
         {
-            cout << "Usage: runsched <alg> [quantum]\n";
+            cout << "Usage: runsched <alg> [quantum] [cs] [--json]\n";
             return;
         }
-        string alg = toks[1];
+
+        // detect JSON flag anywhere and create a working token list
+        vector<string> toks2 = toks;
+        bool want_json = false;
+        for (auto it = toks2.begin(); it != toks2.end();)
+        {
+            if (*it == "--json" || *it == "json" || *it == "-j")
+            {
+                want_json = true;
+                it = toks2.erase(it);
+            }
+            else
+                ++it;
+        }
+
+        string alg = toks2[1];
+        // debug: print tokens and json flag (temporary)
+        // cout << "[DEBUG_RUNSCHED] toks:";
+        // for (auto &t : toks2) cout << t << ",";
+        // cout << " want_json=" << want_json << "\n";
         if (processes.empty())
         {
             cout << "No processes. Add processes with addproc.\n";
             return;
         }
+
         // copy processes so scheduler simulation doesn't mutate user's originals
         vector<Process> procs_copy = processes;
 
@@ -1080,12 +1100,12 @@ private:
         }
         else if (alg == "rr")
         {
-            if (toks.size() < 3)
+            if (toks2.size() < 3)
             {
                 cout << "Please provide quantum: runsched rr <quantum>\n";
                 return;
             }
-            quantum = stoi(toks[2]);
+            quantum = stoi(toks2[2]);
             preemptive = true;
         }
         else
@@ -1095,9 +1115,9 @@ private:
         }
 
         // optional context-switch overhead argument: runsched <alg> [quantum] [cs]
-        if ((int)toks.size() >= 4)
+        if ((int)toks2.size() >= 4)
         {
-            cs_overhead = stoi(toks.back());
+            cs_overhead = stoi(toks2.back());
         }
 
         cout << "Running scheduler (simulator): " << alg << " (cs=" << cs_overhead << ")...\n";
@@ -1146,9 +1166,67 @@ private:
         vector<pair<int, int>> gantt;
         simulate(procs_copy, pick, preemptive, (quantum > 0 ? quantum : 1), cs_overhead, gantt);
 
-        // print results using a temporary scheduler object
-        FCFS_Scheduler helper; // use any scheduler to access print helper
-        helper.print_metrics_and_gantt(gantt, procs_copy);
+        if (want_json)
+        {
+            // produce structured JSON output
+            cout << "{";
+            // gantt
+            cout << "\"gantt\":";
+            cout << "[";
+            for (size_t i = 0; i < gantt.size(); ++i)
+            {
+                cout << "{";
+                cout << "\"pid\":" << gantt[i].first << ",";
+                cout << "\"dur\":" << gantt[i].second;
+                cout << "}";
+                if (i + 1 < gantt.size())
+                    cout << ",";
+            }
+            cout << "],";
+
+            // processes
+            cout << "\"processes\":";
+            cout << "[";
+            for (size_t i = 0; i < procs_copy.size(); ++i)
+            {
+                auto &p = procs_copy[i];
+                cout << "{";
+                cout << "\"pid\":" << p.pid << ",";
+                string nm = p.name;
+                for (char &c : nm)
+                    if (c == '"' || c == '\\')
+                        c = '?';
+                cout << "\"name\":\"" << nm << "\",";
+                cout << "\"arrival\":" << p.arrival_time << ",";
+                cout << "\"burst\":" << p.burst_time << ",";
+                cout << "\"start\":" << p.start_time << ",";
+                cout << "\"completion\":" << p.completion_time << ",";
+                cout << "\"waiting\":" << p.waiting_time << ",";
+                cout << "\"turnaround\":" << p.turnaround_time;
+                cout << "}";
+                if (i + 1 < procs_copy.size())
+                    cout << ",";
+            }
+            cout << "],";
+
+            // averages
+            double total_wait = 0, total_tat = 0;
+            for (auto &p : procs_copy)
+            {
+                total_wait += p.waiting_time;
+                total_tat += p.turnaround_time;
+            }
+            cout << "\"avg_wait\":" << fixed << setprecision(2) << (total_wait / procs_copy.size()) << ",";
+            cout << "\"avg_turnaround\":" << fixed << setprecision(2) << (total_tat / procs_copy.size());
+
+            cout << "}" << endl;
+        }
+        else
+        {
+            // print results using a temporary scheduler object
+            FCFS_Scheduler helper; // use any scheduler to access print helper
+            helper.print_metrics_and_gantt(gantt, procs_copy);
+        }
     }
 
     void cmd_alloc(const vector<string> &toks)
